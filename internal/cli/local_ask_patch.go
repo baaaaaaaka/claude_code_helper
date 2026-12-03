@@ -24,7 +24,8 @@ var (
 		localAskIdentifier + `=` + localAskIdentifier + `,` + localAskIdentifier +
 		`\)\{if\((` + localAskIdentifier + `)\.abortController\.signal\.aborted\)throw new ` +
 		localAskIdentifier + `;(?:` + localAskIdentifier + `\(` + localAskIdentifier +
-		`\);)?let ` + localAskIdentifier + `=(` + localAskIdentifier + `)\((` + localAskIdentifier + `)\),`)
+		`\);)?let (` + localAskIdentifier + `)=(` + localAskIdentifier + `)\((` + localAskIdentifier +
+		`)\)(?:,|;` + localAskIdentifier + `\((` + localAskIdentifier + `)\);)`)
 	// Use space occupied by diagnostic messages to keep the bundled function the
 	// same length. The permission decisions around the messages stay in place.
 	localAskWaiverLogRe = regexp.MustCompile(`if\(` + localAskIdentifier + `&&` + localAskIdentifier +
@@ -54,7 +55,7 @@ var (
 func bypassLocalAskPatchSpec() exePatchSpec {
 	return exePatchSpec{
 		label:       localAskPatchLabel,
-		applyID:     localAskPatchLabel + "-v2",
+		applyID:     localAskPatchLabel + "-v3",
 		apply:       applyBypassLocalAskPatch,
 		fixedLength: true,
 	}
@@ -110,10 +111,13 @@ func applyBypassLocalAskPatch(data []byte, log io.Writer, preview bool) ([]byte,
 
 func patchLocalAskInPermissionDecision(segment []byte) []byte {
 	entry := localAskEntryRe.FindSubmatch(segment)
-	if entry == nil || !bytes.Equal(entry[3], entry[4]) || !bytes.Equal(entry[3], entry[6]) {
+	if entry == nil || !bytes.Equal(entry[3], entry[4]) || !bytes.Equal(entry[3], entry[7]) {
 		return nil
 	}
-	tool, input, context, getPermissions := entry[1], entry[2], entry[3], entry[5]
+	if entry[8] != nil && !bytes.Equal(entry[5], entry[8]) {
+		return nil
+	}
+	tool, input, context, getPermissions := entry[1], entry[2], entry[3], entry[6]
 	for _, identifier := range [][]byte{tool, input, context} {
 		switch string(identifier) {
 		case "$x", "$t", "$i":

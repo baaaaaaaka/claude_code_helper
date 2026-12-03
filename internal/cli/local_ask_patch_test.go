@@ -52,6 +52,7 @@ func TestBypassLocalAskPatch(t *testing.T) {
 func TestBypassLocalAskPatchSkipsIncompatibleLayout(t *testing.T) {
 	for _, input := range []string{
 		strings.Replace(localAskPatchFixture, "let y=state(c)", "let y=state(i)", 1),
+		strings.Replace(localAskPatchFixture, "let y=state(c),d=denials", "let y=state(c);observe(i);let d=denials", 1),
 		strings.Replace(localAskPatchFixture, "Permission suggestions for", "Unexpected message for", 1),
 		localAskPatchFixture + "/*" + permissionDecisionPatchMarkerV4 + "*/",
 		localAskPatchFixture + bashAskPatchV1Marker,

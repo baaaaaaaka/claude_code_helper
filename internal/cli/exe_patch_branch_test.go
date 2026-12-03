@@ -151,8 +151,8 @@ func TestExePatchOptionsCompileSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile error: %v", err)
 	}
-	if len(specs) != 7 {
-		t.Fatalf("expected 7 specs, got %d", len(specs))
+	if len(specs) != 8 {
+		t.Fatalf("expected 8 specs, got %d", len(specs))
 	}
 }
 

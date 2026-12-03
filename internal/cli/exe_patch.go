@@ -188,7 +188,7 @@ func policySettingsSpecs() ([]exePatchSpec, error) {
 		return nil, err
 	}
 
-	return []exePatchSpec{disableSpec, gateSpec, bypassLocalAskPatchSpec(), decisionSpec, rootSpec, remoteSpec}, nil
+	return []exePatchSpec{disableSpec, gateSpec, bypassLocalAskPatchSpec(), bypassRemovalPromptPatchSpec(), decisionSpec, rootSpec, remoteSpec}, nil
 }
 
 func policySettingsDisablePatchSpec() (exePatchSpec, error) {
@@ -362,7 +362,7 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 	yoloRequested := hasYoloBypassPermissionsArg(cmdArgs)
 	if !yoloRequested {
 		builtinSpecs = slices.DeleteFunc(builtinSpecs, func(spec exePatchSpec) bool {
-			return spec.label == localAskPatchLabel
+			return spec.label == localAskPatchLabel || spec.label == removalPromptPatchLabel
 		})
 	}
 	builtinPatchAllowed := (yoloRequested || opts.allowBuiltInWithoutBypass) && len(builtinSpecs) > 0

@@ -189,16 +189,24 @@ func runClaudePatchIntegrationCaseWithOptions(t *testing.T, wantVersion string, 
 		})
 	}
 
-	// The native rule patch replaces the legacy hook shortcut in bypass mode.
-	// The other built-in patches must each still match.
+	// The native rule patch and removal waiver run together in bypass mode.
+	// Older bundles can use the legacy hook shortcut.
 	if outcome.Applied {
 		decisionMatches := 0
+		localAskMatched, removalPromptMatched := false, false
 		for _, stat := range outcome.PatchStats {
-			if stat.Label == localAskPatchLabel || stat.Label == "bypass-permission-decision" {
+			switch stat.Label {
+			case removalPromptPatchLabel:
+				removalPromptMatched = stat.Eligible > 0
+				continue
+			case localAskPatchLabel, "bypass-permission-decision":
 				if stat.Eligible > 0 || stat.Replacements > 0 {
 					decisionMatches++
-					if stat.Label == localAskPatchLabel && (integrationOpts.rulesMode || !slices.Contains(outcome.LaunchEnv, bunSourceLaunchEnv)) {
-						t.Fatalf("local ask patch requires bypass mode and source execution for Claude %s\n%s", wantVersion, log.String())
+					if stat.Label == localAskPatchLabel {
+						localAskMatched = true
+						if integrationOpts.rulesMode || !slices.Contains(outcome.LaunchEnv, bunSourceLaunchEnv) {
+							t.Fatalf("local ask patch requires bypass mode and source execution for Claude %s\n%s", wantVersion, log.String())
+						}
 					}
 				}
 				continue
@@ -216,6 +224,9 @@ func runClaudePatchIntegrationCaseWithOptions(t *testing.T, wantVersion string, 
 		if decisionMatches != 1 {
 			t.Fatalf("expected exactly one permission decision patch for Claude %s, got %d\n%s",
 				wantVersion, decisionMatches, log.String())
+		}
+		if (localAskMatched || !integrationOpts.rulesMode && wantVersion == defaultClaudePatchVersion) && !removalPromptMatched {
+			t.Fatalf("expected the removal prompt patch to match Claude %s\n%s", wantVersion, log.String())
 		}
 	}
 	if integrationOpts.verifyManagedPolicyComposition {
