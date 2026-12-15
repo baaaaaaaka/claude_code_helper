@@ -176,8 +176,8 @@ func prepareGlibcCompatLaunchMirror(path string, layout glibcCompatLayout, log i
 	}
 	outcome.TargetPath = mirrorPath
 	// Scope the compatibility libraries to this ELF. Exporting them through
-	// LD_LIBRARY_PATH also changes the loader used by system Bash and other
-	// child programs, which can crash against the host's older loader.
+	// LD_LIBRARY_PATH also loads them into system Bash and other child
+	// programs, which can crash against the host's older loader.
 	outcome.LaunchArgsPrefix = []string{mirrorPath}
 	outcome.Applied = false
 	if created {

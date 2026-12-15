@@ -757,6 +757,28 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 		t.Fatalf("resolveClaudeProxyHostRoot error: %v", err)
 	}
 	claudeRoot := filepath.Join(hostRoot, "claude")
+	// Model a pre-upgrade mirror that lacks RPATH and needed a process-wide
+	// LD_LIBRARY_PATH. A launch with the new code must build a fresh mirror.
+	sourceSHA, err := sha256File(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyKey, err := glibcCompatMirrorKey(sourceSHA, layout, "patched")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDir := filepath.Join(claudeRoot, legacyKey)
+	legacyPath := filepath.Join(legacyDir, filepath.Base(sourcePath))
+	if err := os.MkdirAll(legacyDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyPath, []byte("legacy mirror without RPATH"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacyTime := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(legacyDir, legacyTime, legacyTime); err != nil {
+		t.Fatal(err)
+	}
 	oldA := filepath.Join(claudeRoot, "old-a")
 	oldB := filepath.Join(claudeRoot, "old-b")
 	if err := os.MkdirAll(oldA, 0o755); err != nil {
@@ -788,6 +810,9 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 		t.Fatalf("expected compat mirror creation not to mark outcome as byte-patched")
 	}
 	assertGlibcCompatMirrorLaunchPrefix(t, outcome.LaunchArgsPrefix, outcome.TargetPath)
+	if sameFilePath(outcome.TargetPath, legacyPath) {
+		t.Fatal("reused a pre-upgrade mirror without RPATH")
+	}
 	if !strings.HasPrefix(outcome.TargetPath, claudeRoot) {
 		t.Fatalf("expected mirror under host root %q, got %q", claudeRoot, outcome.TargetPath)
 	}
