@@ -207,11 +207,22 @@ patch test results (linux/mac/windows + linux distros).
 - Built-in Claude patches currently cover the `policySettings` getter and
   managed-policy composition path, bypass-permissions guards and decisions,
   the root bypass guard, and remote settings checks.
+- Claude 2.1.339 and later compile permission code into native functions.
+  For these builds, YOLO redirects managed policy sources in a private copy
+  and loads a local permission adapter through Claude's managed mod API.
+  It uses the installed Claude version. The adapter reads the current mode
+  on every tool check, waives ordinary local ask rules only in bypass mode,
+  and keeps local deny rules, hook decisions, and named input rules.
+  It also loads with `--bare`, `--safe-mode`, or disabled user hooks.
+  The separate managed MCP configuration is retained. Turning YOLO off
+  launches the original executable and restores normal policy loading.
 - On Linux, if `claude` fails with missing GLIBC symbols,
   `claude-proxy` can prepare a glibc compatibility launch path, preferring a
   `patchelf`-based mirror and falling back to a wrapper when needed. If
   `--exe-patch-glibc-root` is not set, the compat runtime is auto-downloaded
   from GitHub release assets on supported linux/amd64 builds.
+  The mirror stores its compatibility library search path in ELF RPATH so
+  system shells and other child programs keep their host libraries.
 - Use `claude-proxy --help` to see the available `--exe-patch-*` flags if you
   want to tune or disable this behavior.
 

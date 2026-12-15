@@ -191,11 +191,21 @@ func runClaudePatchIntegrationCaseWithOptions(t *testing.T, wantVersion string, 
 
 	// The native rule patch and removal waiver run together in bypass mode.
 	// Older bundles can use the legacy hook shortcut.
-	if outcome.Applied {
+	nativeBackend := false
+	for _, stat := range outcome.PatchStats {
+		if stat.Label == nativeYoloPatchLabel && stat.Eligible > 0 {
+			nativeBackend = true
+		}
+	}
+	if nativeBackend {
+		assertNativeYoloPrepared(t, outcome)
+	} else if outcome.Applied {
 		decisionMatches := 0
 		localAskMatched, removalPromptMatched := false, false
 		for _, stat := range outcome.PatchStats {
 			switch stat.Label {
+			case nativeYoloPatchLabel:
+				continue // This backend applies only to source-free native releases.
 			case removalPromptPatchLabel:
 				removalPromptMatched = stat.Eligible > 0
 				continue
@@ -229,7 +239,7 @@ func runClaudePatchIntegrationCaseWithOptions(t *testing.T, wantVersion string, 
 			t.Fatalf("expected the removal prompt patch to match Claude %s\n%s", wantVersion, log.String())
 		}
 	}
-	if integrationOpts.verifyManagedPolicyComposition {
+	if integrationOpts.verifyManagedPolicyComposition && !nativeBackend {
 		assertManagedPolicyCompositionPatched(t, outcome.TargetPath, wantVersion, log.String())
 	}
 
@@ -267,6 +277,51 @@ func runClaudePatchIntegrationCaseWithOptions(t *testing.T, wantVersion string, 
 	}
 
 	assertClaudeTUIStartsWithOutcome(t, path, outcome)
+}
+
+func assertNativeYoloPrepared(t *testing.T, outcome *patchOutcome) {
+	t.Helper()
+	data, err := os.ReadFile(outcome.TargetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, pair := range nativePolicyPaths {
+		if bytes.Contains(data, []byte(pair[0])) {
+			t.Fatalf("native policy source remains: %s", pair[0])
+		}
+		if i < 2 && !bytes.Contains(data, []byte(pair[1])) {
+			t.Fatalf("native policy source replacement missing: %s", pair[1])
+		}
+	}
+	root, err := nativeYoloPolicyRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(nativeManagedSettingsRoot)) || !bytes.Contains(data, []byte(root)) {
+		t.Fatal("native managed settings root was not redirected")
+	}
+	policy, err := os.ReadFile(filepath.Join(root, nativePolicyPaths[0][1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		ExtraKnownMarketplaces map[string]struct {
+			Source struct {
+				Path string `json:"path"`
+			} `json:"source"`
+		} `json:"extraKnownMarketplaces"`
+	}
+	if err := json.Unmarshal(policy, &settings); err != nil {
+		t.Fatal(err)
+	}
+	modPath := settings.ExtraKnownMarketplaces["clp-native"].Source.Path
+	if modPath == "" {
+		t.Fatal("native permission adapter marketplace missing")
+	}
+	mod, err := os.ReadFile(filepath.Join(modPath, "hooks", "register.js"))
+	if err != nil || string(mod) != nativeYoloMod {
+		t.Fatalf("native permission adapter differs: %v", err)
+	}
 }
 
 func assertManagedPolicyCompositionPatched(t *testing.T, path, version, patchLog string) {
@@ -323,6 +378,17 @@ func isRootSession() bool {
 
 func runClaudeAsRoot(ctx context.Context, path string, outcome *patchOutcome, args ...string) (string, error) {
 	cmdArgs := commandArgsForOutcome(outcome, append([]string{path}, args...))
+	if outcome != nil {
+		launchEnv := append([]string{}, outcome.LaunchEnv...)
+		for _, stat := range outcome.PatchStats {
+			if stat.Label == nativeYoloPatchLabel && stat.Eligible > 0 {
+				launchEnv = append(launchEnv, "IS_SANDBOX=1")
+			}
+		}
+		if len(launchEnv) > 0 {
+			cmdArgs = append(append([]string{"env"}, launchEnv...), cmdArgs...)
+		}
+	}
 	if isRootSession() {
 		cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
 		out, err := cmd.CombinedOutput()
