@@ -757,13 +757,13 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 		t.Fatalf("resolveClaudeProxyHostRoot error: %v", err)
 	}
 	claudeRoot := filepath.Join(hostRoot, "claude")
-	// Model a pre-upgrade mirror that lacks RPATH and needed a process-wide
-	// LD_LIBRARY_PATH. A launch with the new code must build a fresh mirror.
+	// Model the previous mirror with a long absolute RPATH. A launch with
+	// the new code must build a fresh mirror with a short relative RPATH.
 	sourceSHA, err := sha256File(sourcePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyKey, err := glibcCompatMirrorKey(sourceSHA, layout, "patched")
+	legacyKey, err := glibcCompatMirrorKey(sourceSHA, layout, "patched-rpath-v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,7 +772,7 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 	if err := os.MkdirAll(legacyDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(legacyPath, []byte("legacy mirror without RPATH"), 0700); err != nil {
+	if err := os.WriteFile(legacyPath, []byte("legacy mirror with long RPATH"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	legacyTime := time.Now().Add(-3 * time.Hour)
@@ -811,7 +811,7 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 	}
 	assertGlibcCompatMirrorLaunchPrefix(t, outcome.LaunchArgsPrefix, outcome.TargetPath)
 	if sameFilePath(outcome.TargetPath, legacyPath) {
-		t.Fatal("reused a pre-upgrade mirror without RPATH")
+		t.Fatal("reused a pre-upgrade mirror with long RPATH")
 	}
 	if !strings.HasPrefix(outcome.TargetPath, claudeRoot) {
 		t.Fatalf("expected mirror under host root %q, got %q", claudeRoot, outcome.TargetPath)
@@ -836,8 +836,23 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 	if !strings.Contains(string(recordedArgs), "--set-interpreter") {
 		t.Fatalf("expected patchelf invocation, got %q", string(recordedArgs))
 	}
-	if !strings.Contains(string(recordedArgs), "--set-rpath\n"+layout.LibDir+":/usr/lib64\n") {
+	linkTarget, err := os.Readlink(filepath.Join(filepath.Dir(outcome.TargetPath), glibcCompatLibLinkName))
+	if err != nil || linkTarget != layout.LibDir {
+		t.Fatalf("expected mirror library link to runtime: target=%q err=%v", linkTarget, err)
+	}
+	if !strings.Contains(string(recordedArgs), "--set-rpath\n$ORIGIN/"+glibcCompatLibLinkName+":/usr/lib64\n") {
 		t.Fatalf("expected mirror-local RPATH preserving the existing search path, got %q", recordedArgs)
+	}
+	linkPath := filepath.Join(filepath.Dir(outcome.TargetPath), glibcCompatLibLinkName)
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	reused, _, err := prepareGlibcCompatMirror(sourcePath, layout, io.Discard, &patchOutcome{SourcePath: sourcePath})
+	if err != nil || reused.TargetPath != outcome.TargetPath {
+		t.Fatalf("cached mirror preparation: outcome=%#v err=%v", reused, err)
+	}
+	if target, err := os.Readlink(linkPath); err != nil || target != layout.LibDir {
+		t.Fatalf("cached launch must restore its library link: target=%q err=%v", target, err)
 	}
 }
 

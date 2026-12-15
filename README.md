@@ -221,7 +221,7 @@ patch test results (linux/mac/windows + linux distros).
   `patchelf`-based mirror and falling back to a wrapper when needed. If
   `--exe-patch-glibc-root` is not set, the compat runtime is auto-downloaded
   from GitHub release assets on supported linux/amd64 builds.
-  The mirror stores its compatibility library search path in ELF RPATH so
+  The mirror uses a short `$ORIGIN` RPATH and a local library link so
   system shells and other child programs keep their host libraries.
 - Use `claude-proxy --help` to see the available `--exe-patch-*` flags if you
   want to tune or disable this behavior.

@@ -604,6 +604,25 @@ jobs:
               "$img" bash /ci/container_claude_patch_smoke.sh
           done
 
+      - name: Smoke test in CentOS7 (published glibc bundle and permission engine)
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/dist:/dist:ro" \
+            -v "$PWD/scripts/ci:/ci:ro" \
+            -e CLAUDE_PATCH_TEST=1 \
+            -e CLAUDE_PATCH_VERSION \
+            -e CLAUDE_PATCH_BUCKET \
+            -e CLAUDE_PATCH_SKIP_PRECHECK=1 \
+            -e CLAUDE_PATCH_NEEDS_PATCHELF=1 \
+            -e CLAUDE_PROXY_HOST_ID=centos7-release-bundle \
+            -e CLAUDE_PROXY_GLIBC_COMPAT=1 \
+            -e CLAUDE_PROXY_GLIBC_COMPAT_REPO=baaaaaaaka/claude_code_helper \
+            -e CLAUDE_PROXY_GLIBC_COMPAT_TAG=glibc-compat-v2.31.1 \
+            centos:7 bash /ci/container_claude_patch_smoke.sh
+
       - name: Smoke test in CentOS7 (Claude startup via host-local glibc mirror, local bundle)
         if: steps.glibc_compat_changes.outputs.rebuild == 'true'
         shell: bash
