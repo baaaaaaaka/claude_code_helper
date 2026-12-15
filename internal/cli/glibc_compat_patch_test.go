@@ -757,8 +757,8 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 		t.Fatalf("resolveClaudeProxyHostRoot error: %v", err)
 	}
 	claudeRoot := filepath.Join(hostRoot, "claude")
-	// Model a pre-upgrade mirror that lacks RPATH and needed a process-wide
-	// LD_LIBRARY_PATH. A launch with the new code must build a fresh mirror.
+	// Model the previous mirror with a long absolute RPATH. A launch with
+	// the new code must build a fresh mirror with a short relative RPATH.
 	sourceSHA, err := sha256File(sourcePath)
 	if err != nil {
 		t.Fatal(err)
