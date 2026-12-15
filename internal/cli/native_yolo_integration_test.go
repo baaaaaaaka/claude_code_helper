@@ -575,11 +575,14 @@ func TestClaudeNativeYoloConstraints(t *testing.T) {
 			if strings.HasPrefix(name, "hook-") {
 				decision := strings.TrimPrefix(name, "hook-")
 				output := fmt.Sprintf(`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":%q,"permissionDecisionReason":"constraint fixture"}}`, decision)
-				script := filepath.Join(cfg, "hook.sh")
-				if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s' "+shQuote(output)+"\n"), 0700); err != nil {
+				script := filepath.Join(project, "clp-constraint-hook.sh")
+				if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf HOOK_RAN > hook-proof.txt\nprintf '%s' "+shQuote(output)+"\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				settings := fmt.Sprintf(`{"permissions":{"ask":["Bash(*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":%q}]}]}}`, script)
+				// Claude executes command hooks through a shell. An unquoted
+				// Windows path loses its backslashes there; use a portable
+				// explicit shell command relative to the project working dir.
+				settings := fmt.Sprintf(`{"permissions":{"ask":["Bash(*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":%q}]}]}}`, "bash ./clp-constraint-hook.sh")
 				if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(settings), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -592,6 +595,12 @@ func TestClaudeNativeYoloConstraints(t *testing.T) {
 			denied := name == "deny" || name == "hook-deny"
 			want := runtimePromptCase{Name: name, Command: command, ExpectDenied: denied, ExpectPrompt: !denied, ExpectedToolRule: command, ExpectedStdoutSub: "CLP_CONSTRAINT_OK"}
 			got := runClaudePromptCaseWithExtraArgs(t, ctx, binary, outcome, cfg, project, []string{"--dangerously-skip-permissions"}, want)
+			if strings.HasPrefix(name, "hook-") {
+				proof, err := os.ReadFile(filepath.Join(project, "hook-proof.txt"))
+				if err != nil || string(proof) != "HOOK_RAN" {
+					t.Fatalf("hook did not execute: proof=%q error=%v", proof, err)
+				}
+			}
 			assertRuntimePromptCase(t, got, want)
 			_, err := os.Stat(filepath.Join(project, "constraint-proof.txt"))
 			if denied && !os.IsNotExist(err) {
