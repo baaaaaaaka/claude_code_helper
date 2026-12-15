@@ -1163,6 +1163,7 @@ func TestMaybePatchExecutableProbeCompatRescueBackfillsLaunchPrefix(t *testing.T
 func TestMaybePatchExecutableFallsBackToCompatWrapperWhenMirrorProbeFails(t *testing.T) {
 	requireExePatchEnabled(t)
 	withExePatchTestHooks(t)
+	runtimeGOOS = "linux"
 
 	dir := t.TempDir()
 	writeClaudeVersionStub(t, dir, "Claude Code 1.2.3")
@@ -1179,11 +1180,12 @@ func TestMaybePatchExecutableFallsBackToCompatWrapperWhenMirrorProbeFails(t *tes
 		mirrorPath += ".cmd"
 		wrapperPath += ".cmd"
 	}
+	original, patched := writeBuiltInPatchedClaudeBinary(t, filepath.Join(dir, "fixture"))
 	for _, path := range []string{mirrorPath, wrapperPath} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("mkdir compat path: %v", err)
 		}
-		if err := os.WriteFile(path, []byte("compat"), 0o700); err != nil {
+		if err := os.WriteFile(path, original, 0o700); err != nil {
 			t.Fatalf("write compat path: %v", err)
 		}
 	}
@@ -1215,9 +1217,10 @@ func TestMaybePatchExecutableFallsBackToCompatWrapperWhenMirrorProbeFails(t *tes
 		return outcome, true, nil
 	}
 
-	outcome, err := maybePatchExecutable([]string{"claude"}, exePatchOptions{
-		enabledFlag: true,
-		glibcCompat: true,
+	outcome, err := maybePatchExecutable(yoloClaudeArgs("claude"), exePatchOptions{
+		enabledFlag:    true,
+		policySettings: true,
+		glibcCompat:    true,
 	}, filepath.Join(dir, "config.json"), io.Discard)
 	if err != nil {
 		t.Fatalf("maybePatchExecutable error: %v", err)
@@ -1230,6 +1233,13 @@ func TestMaybePatchExecutableFallsBackToCompatWrapperWhenMirrorProbeFails(t *tes
 		t.Fatalf("unexpected launch prefix: %#v", outcome.LaunchArgsPrefix)
 	}
 	assertSameExistingPath(t, outcome.LaunchArgsPrefix[0], wrapperPath)
+	got, err := os.ReadFile(wrapperPath)
+	if err != nil || !bytes.Equal(got, patched) {
+		t.Fatalf("wrapper must receive built-in patches: bytes=%q err=%v", got, err)
+	}
+	if !outcome.BuiltInClaudePatchActive || !outcome.Applied || !outcome.Verified {
+		t.Fatalf("wrapper patch state must be active and verified: %#v", outcome)
+	}
 	if applyCalls != 2 {
 		t.Fatalf("expected mirror prepare plus wrapper fallback, got %d apply calls", applyCalls)
 	}

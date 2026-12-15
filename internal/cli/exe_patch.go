@@ -366,7 +366,7 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 		})
 	}
 	builtinPatchAllowed := (yoloRequested || opts.allowBuiltInWithoutBypass) && len(builtinSpecs) > 0
-	glibcCompatHost := isClaude && glibcCompat && glibcCompatHostEligibleFn()
+	glibcCompatHost := isClaude && glibcCompat && (opts.glibcCompatPreferWrapper || glibcCompatHostEligibleFn())
 	patchTargetPath := resolvedPath
 	var compatOutcome *patchOutcome
 	// Claude's built-in byte patches are only allowed when a launch both
@@ -592,24 +592,13 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 				out, probeErr = runClaudeProbeOutcome(outcome, resolvedPath, "--version")
 			}
 		}
-		if probeErr != nil && glibcCompat && usesGlibcCompatMirrorLaunch(outcome, resolvedPath) {
+		if probeErr != nil && glibcCompat && !opts.glibcCompatPreferWrapper && usesGlibcCompatMirrorLaunch(outcome, resolvedPath) {
 			_, _ = fmt.Fprintf(log, "exe-patch: glibc compat mirror probe failed; retrying with wrapper: %v\n", probeErr)
-			wrapperOutcome, wrapperApplied, wrapperErr := applyClaudeGlibcCompatPatchFn(
-				resolvedPath,
-				opts.withGlibcCompatWrapperFallback(),
-				log,
-				opts.dryRun,
-				outcome,
-			)
-			if wrapperErr != nil {
-				_, _ = fmt.Fprintf(log, "exe-patch: glibc compat wrapper fallback failed: %v\n", wrapperErr)
-			} else if wrapperApplied {
-				outcome = wrapperOutcome
-				if len(outcome.LaunchArgsPrefix) == 0 && strings.TrimSpace(outcome.TargetPath) != "" {
-					outcome.LaunchArgsPrefix = []string{outcome.TargetPath}
-				}
-				out, probeErr = runClaudeProbeOutcome(outcome, resolvedPath, "--version")
-			}
+			// The wrapper mirror is copied from the original executable. Run the
+			// full preparation pipeline so its byte patches, history and native
+			// adapter describe that mirror rather than the failed ELF mirror.
+			// The wrapper preference bounds this retry to one attempt.
+			return maybePatchExecutableWithContext(ctx, cmdArgs, opts.withGlibcCompatWrapperFallback(), configPath, log)
 		}
 		if probeErr != nil {
 			if outcome.Applied || outcome.NeedsVerification {
