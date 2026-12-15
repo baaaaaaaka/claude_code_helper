@@ -188,7 +188,7 @@ func policySettingsSpecs() ([]exePatchSpec, error) {
 		return nil, err
 	}
 
-	return []exePatchSpec{disableSpec, gateSpec, bypassLocalAskPatchSpec(), bypassRemovalPromptPatchSpec(), decisionSpec, rootSpec, remoteSpec}, nil
+	return []exePatchSpec{disableSpec, gateSpec, bypassLocalAskPatchSpec(), bypassRemovalPromptPatchSpec(), decisionSpec, rootSpec, nativeYoloPolicyPatchSpec(), remoteSpec}, nil
 }
 
 func policySettingsDisablePatchSpec() (exePatchSpec, error) {
@@ -514,9 +514,14 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 	outcome.IsClaude = isClaude
 	outcome.ConfigPath = configPath
 	outcome.LogWriter = log
-	if yoloRequested && builtinPatchAllowed && !opts.dryRun {
-		if err := configureLocalAskPatchLaunch(outcome); err != nil {
+	if builtinPatchAllowed && !opts.dryRun {
+		if err := configureNativeYoloLaunch(outcome); err != nil {
 			return nil, err
+		}
+		if yoloRequested {
+			if err := configureLocalAskPatchLaunch(outcome); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if runtimeGOOS == "windows" &&
@@ -556,6 +561,13 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 
 	needProbe := outcome.IsClaude && (bytePatchApplied || glibcCompat || outcome.NeedsVerification)
 	if needProbe && runtimeGOOS == "windows" && !glibcCompat {
+		if len(builtinSpecs) > 0 {
+			active, err := hasActiveClaudeBuiltInPatch(outcome.TargetPath, builtinSpecs)
+			if err != nil {
+				return nil, err
+			}
+			outcome.BuiltInClaudePatchActive = active
+		}
 		startPatchedExecutableReadiness(ctx, outcome, opts)
 		return outcome, nil
 	}

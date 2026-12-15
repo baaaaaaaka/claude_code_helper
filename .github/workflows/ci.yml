@@ -310,7 +310,7 @@ jobs:
         env:
           CLAUDE_PATCH_TEST: "1"
         run: |
-          go test ./internal/cli -run '^TestClaudePatch(Integration(|RetriesKnownFailure)|RulesIntegration|BypassRuntimeIntegration)$' -count=1
+          go test ./internal/cli -run '^TestClaudePatch(Integration(|RetriesKnownFailure)|RulesIntegration|BypassRuntimeIntegration|PermissionEngineIntegration)$' -count=1
 
       - name: Claude patch smoke (Linux)
         if: runner.os == 'Linux'
@@ -318,7 +318,7 @@ jobs:
         env:
           CLAUDE_PATCH_TEST: "1"
         run: |
-          go test ./internal/cli -run '^TestClaudePatch(Integration(|RetriesKnownFailure)|RulesIntegration|BypassRuntimeIntegration)$' -count=1
+          go test ./internal/cli -run '^TestClaudePatch(Integration(|RetriesKnownFailure)|RulesIntegration|BypassRuntimeIntegration|PermissionEngineIntegration)$' -count=1
 
       - name: Claude patch proxy bypass smoke (Linux)
         if: runner.os == 'Linux'
@@ -337,7 +337,7 @@ jobs:
         env:
           CLAUDE_PATCH_TEST: "1"
         run: |
-          go test ./internal/cli -run '^TestClaudePatch(Integration(|RetriesKnownFailure)|RulesIntegration|BypassRuntimeIntegration)$' -count=1
+          go test ./internal/cli -run '^TestClaudePatch(Integration(|RetriesKnownFailure)|RulesIntegration|BypassRuntimeIntegration|PermissionEngineIntegration)$' -count=1
 
       - name: Claude patch compatibility matrix (2.1.222, 2.1.223, 2.1.252, 2.1.280, and 2.1.290)
         env:

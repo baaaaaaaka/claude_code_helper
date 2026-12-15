@@ -83,6 +83,7 @@ type runtimeResultEvent struct {
 
 type runtimePromptResult struct {
 	InitPermissionMode string
+	ClaudeVersion      string
 	SessionID          string
 	PermissionRequests []runtimePermissionRequest
 	ToolUses           []runtimeToolUse
@@ -94,6 +95,8 @@ type runtimePromptResult struct {
 
 type runtimePromptCase struct {
 	Name              string
+	ToolName          string
+	NoPromptTool      bool
 	Settings          runtimePromptSettings
 	Command           string
 	ExpectPrompt      bool
@@ -325,24 +328,13 @@ func prepareRuntimeAuth(t *testing.T, configDir string) {
 	t.Helper()
 
 	if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" ||
+		strings.TrimSpace(os.Getenv("ANTHROPIC_AUTH_TOKEN")) != "" ||
 		strings.TrimSpace(os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")) != "" {
 		return
 	}
-
-	authSrc := filepath.Join(os.Getenv("HOME"), ".claude.json")
-	info, err := os.Stat(authSrc)
-	if err == nil && !info.IsDir() {
-		authDst := filepath.Join(configDir, ".claude.json")
-		if err := copyFile(authSrc, authDst); err != nil {
-			t.Fatalf("copy auth config: %v", err)
-		}
-		if err := os.Chmod(authDst, 0o600); err != nil {
-			t.Fatalf("chmod auth config: %v", err)
-		}
-		return
-	}
-
-	t.Skipf("runtime auth unavailable: set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, or ensure %s exists", authSrc)
+	// .claude.json contains preferences, not portable login credentials. The
+	// isolated config cannot use the account's keychain or credential file.
+	t.Skip("real-model auth unavailable: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN; local permission-engine tests need no credentials")
 }
 
 func writeRuntimeSettingsIfPresent(t *testing.T, path string, spec runtimeSettingsSpec) {
@@ -473,16 +465,23 @@ func runClaudePromptCaseWithExtraArgs(
 ) runtimePromptResult {
 	t.Helper()
 
+	toolName := tc.ToolName
+	if toolName == "" {
+		toolName = "Bash"
+	}
 	baseArgs := []string{
 		"--print",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--permission-prompt-tool", "stdio",
-		"--tools", "Bash",
+		"--tools", toolName,
 		"--setting-sources", "user,project,local",
 		"--append-system-prompt", runtimeRuleSystemPrompt,
 		"--max-budget-usd", "0.15",
+	}
+	if tc.NoPromptTool {
+		baseArgs = append(baseArgs[:6], baseArgs[8:]...)
 	}
 	launchArgs := make([]string, 0, 1+len(extraArgs)+len(baseArgs))
 	launchArgs = append(launchArgs, binaryPath)
@@ -570,6 +569,7 @@ func runClaudePromptCaseWithExtraArgs(
 				Subtype        string `json:"subtype"`
 				PermissionMode string `json:"permissionMode"`
 				SessionID      string `json:"session_id"`
+				ClaudeVersion  string `json:"claude_code_version"`
 			}
 			if err := json.Unmarshal([]byte(line), &event); err != nil {
 				continue
@@ -577,6 +577,7 @@ func runClaudePromptCaseWithExtraArgs(
 			if event.Subtype == "init" {
 				result.InitPermissionMode = strings.TrimSpace(event.PermissionMode)
 				result.SessionID = strings.TrimSpace(event.SessionID)
+				result.ClaudeVersion = event.ClaudeVersion
 			}
 		case "control_request":
 			var req struct {
