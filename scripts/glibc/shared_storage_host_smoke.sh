@@ -303,10 +303,13 @@ run_smoke() {
           echo "mirror runtime missing libc.so.6 in ${glibc_lib_dir}" >&2
           exit 1
         fi
-        if grep -q "${glibc_lib_dir}" <<<"$rpath"; then
+        if grep -q "${glibc_lib_dir}" <<<"$rpath" || \
+          { [[ "$rpath" == '$ORIGIN/glibc-lib' || "$rpath" == '$ORIGIN/glibc-lib:'* ]] && \
+            [[ "$(readlink "$(dirname "$mirror_path")/glibc-lib")" == "$glibc_lib_dir" ]]; }; then
           echo "[mirror launch] rpath includes glibc lib dir"
         else
-          echo "[mirror launch] relying on LD_LIBRARY_PATH for glibc lib dir"
+          echo "mirror RPATH does not resolve to the compatibility libraries" >&2
+          exit 1
         fi
       elif grep -q "using glibc compat wrapper" <<<"$run_out"; then
         compat_mode="wrapper"

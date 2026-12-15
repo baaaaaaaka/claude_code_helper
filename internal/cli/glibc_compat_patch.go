@@ -56,8 +56,9 @@ var (
 )
 
 const (
-	glibcCompatMirrorVariantPatched = "patched-rpath-v2"
+	glibcCompatMirrorVariantPatched = "patched-rpath-v3"
 	glibcCompatMirrorVariantWrapper = "wrapper"
+	glibcCompatLibLinkName          = "glibc-lib"
 )
 
 func applyClaudeGlibcCompatPatch(path string, opts exePatchOptions, log io.Writer, dryRun bool, outcome *patchOutcome) (*patchOutcome, bool, error) {
@@ -130,6 +131,11 @@ func prepareGlibcCompatLaunchMirror(path string, layout glibcCompatLayout, log i
 	lockPath := filepath.Join(claudeRoot, ".lock")
 	created := false
 	if err := withFileLock(lockPath, func() error {
+		if patchELF {
+			if err := ensureGlibcCompatLibLink(mirrorDir, layout.LibDir); err != nil {
+				return err
+			}
+		}
 		if fileExists(mirrorPath) {
 			_ = touchPath(mirrorPath)
 			_ = touchPath(mirrorDir)
@@ -159,7 +165,9 @@ func prepareGlibcCompatLaunchMirror(path string, layout glibcCompatLayout, log i
 			if err != nil {
 				return fmt.Errorf("read rpath: %w", err)
 			}
-			rpath := mergeRPath(layout.LibDir, currentRPath)
+			// patchelf 0.12 can corrupt Bun's ELF when adding a long RPATH.
+			// Keep the ELF entry short, even for deeply nested cache roots.
+			rpath := mergeRPath("$ORIGIN/"+glibcCompatLibLinkName, currentRPath)
 			if !sameFilePath(currentInterpreter, layout.LoaderPath) || currentRPath != rpath {
 				if err := patchElfInterpreterAndRPath(stagePath, layout.LoaderPath, rpath); err != nil {
 					return fmt.Errorf("set interpreter and rpath: %w", err)
@@ -194,6 +202,31 @@ func prepareGlibcCompatLaunchMirror(path string, layout glibcCompatLayout, log i
 		}
 	}
 	return outcome, true, nil
+}
+
+func ensureGlibcCompatLibLink(mirrorDir, libDir string) error {
+	if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
+		return fmt.Errorf("create glibc mirror directory: %w", err)
+	}
+	target, err := filepath.Abs(libDir)
+	if err != nil {
+		return err
+	}
+	link := filepath.Join(mirrorDir, glibcCompatLibLinkName)
+	current, err := os.Readlink(link)
+	if err == nil {
+		if filepath.Clean(current) != target {
+			return fmt.Errorf("unexpected glibc mirror library link: %s", link)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return fmt.Errorf("read glibc mirror library link: %w", err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		return fmt.Errorf("create glibc mirror library link: %w", err)
+	}
+	return nil
 }
 
 func resolveGlibcCompatSourceSHA(path string, outcome *patchOutcome) (string, error) {
