@@ -44,22 +44,10 @@ func writeGlibcCompatRuntimeFixture(t *testing.T, root string, loaderData string
 	return layout
 }
 
-func assertGlibcCompatMirrorLaunchPrefix(t *testing.T, prefix []string, targetPath string, libDir string) {
+func assertGlibcCompatMirrorLaunchPrefix(t *testing.T, prefix []string, targetPath string) {
 	t.Helper()
-	if len(prefix) != 3 {
-		t.Fatalf("unexpected mirror launch prefix length: %#v", prefix)
-	}
-	if base := strings.ToLower(filepath.Base(prefix[0])); base != "env" && base != "env.exe" {
-		t.Fatalf("expected env launcher, got %q", prefix[0])
-	}
-	if !strings.HasPrefix(prefix[1], "LD_LIBRARY_PATH=") {
-		t.Fatalf("expected LD_LIBRARY_PATH assignment, got %q", prefix[1])
-	}
-	if !strings.Contains(prefix[1], libDir) {
-		t.Fatalf("expected LD_LIBRARY_PATH to include %q, got %q", libDir, prefix[1])
-	}
-	if !sameFilePath(prefix[2], targetPath) {
-		t.Fatalf("expected target path %q at end of launch prefix, got %#v", targetPath, prefix)
+	if len(prefix) != 1 || !sameFilePath(prefix[0], targetPath) {
+		t.Fatalf("mirror must launch directly without leaking compatibility library paths to child programs: %#v", prefix)
 	}
 }
 
@@ -799,7 +787,7 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 	if outcome.Applied {
 		t.Fatalf("expected compat mirror creation not to mark outcome as byte-patched")
 	}
-	assertGlibcCompatMirrorLaunchPrefix(t, outcome.LaunchArgsPrefix, outcome.TargetPath, layout.LibDir)
+	assertGlibcCompatMirrorLaunchPrefix(t, outcome.LaunchArgsPrefix, outcome.TargetPath)
 	if !strings.HasPrefix(outcome.TargetPath, claudeRoot) {
 		t.Fatalf("expected mirror under host root %q, got %q", claudeRoot, outcome.TargetPath)
 	}
@@ -822,6 +810,9 @@ func TestPrepareGlibcCompatMirrorUsesHostScopedCopyAndPrunes(t *testing.T) {
 	}
 	if !strings.Contains(string(recordedArgs), "--set-interpreter") {
 		t.Fatalf("expected patchelf invocation, got %q", string(recordedArgs))
+	}
+	if !strings.Contains(string(recordedArgs), "--set-rpath\n"+layout.LibDir+":/usr/lib64\n") {
+		t.Fatalf("expected mirror-local RPATH preserving the existing search path, got %q", recordedArgs)
 	}
 }
 
@@ -918,7 +909,7 @@ func TestApplyClaudeGlibcCompatPatchRescuesNonEL7Hosts(t *testing.T) {
 	if outcome.TargetPath == sourcePath {
 		t.Fatalf("expected host-local mirror, got source path %q", outcome.TargetPath)
 	}
-	assertGlibcCompatMirrorLaunchPrefix(t, outcome.LaunchArgsPrefix, outcome.TargetPath, layout.LibDir)
+	assertGlibcCompatMirrorLaunchPrefix(t, outcome.LaunchArgsPrefix, outcome.TargetPath)
 	if _, err := os.Stat(outcome.TargetPath); err != nil {
 		t.Fatalf("expected mirror to exist: %v", err)
 	}
