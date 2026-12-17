@@ -17,6 +17,7 @@ import (
 )
 
 var probeYoloBypassArgsFn = probeYoloBypassArgs
+var versionedClaudeName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:\.exe)?$`)
 
 func currentProxyVersion() string {
 	v := strings.TrimSpace(version)
@@ -27,12 +28,21 @@ func currentProxyVersion() string {
 }
 
 func isClaudeExecutable(cmdArg string, resolvedPath string) bool {
-	resolvedBase := strings.ToLower(filepath.Base(resolvedPath))
-	if resolvedBase == "claude" || resolvedBase == "claude.exe" {
+	return isClaudeBinaryArg(cmdArg) || isClaudeBinaryArg(resolvedPath)
+}
+
+func isClaudeYoloExecutable(cmdArg string, resolvedPath string) bool {
+	if isClaudeExecutable(cmdArg, resolvedPath) {
 		return true
 	}
-	cmdBase := strings.ToLower(filepath.Base(cmdArg))
-	return cmdBase == "claude" || cmdBase == "claude.exe"
+	base := strings.ToLower(filepath.Base(resolvedPath))
+	if !versionedClaudeName.MatchString(base) {
+		return false
+	}
+	// Native Claude installs and some background launchers use a versioned
+	// filename. Check the product name before treating it as Claude.
+	output, err := runClaudeProbeFn(resolvedPath, "--version")
+	return err == nil && strings.TrimSpace(output) == strings.TrimSuffix(base, ".exe")+" (Claude Code)"
 }
 
 func resolveClaudeVersion(path string) string {
@@ -193,6 +203,9 @@ func hasYoloBypassPermissionsArg(cmdArgs []string) bool {
 	}
 	for i := 1; i < len(cmdArgs); i++ {
 		arg := strings.TrimSpace(cmdArgs[i])
+		if arg == "--" {
+			return false
+		}
 		if arg == "--dangerously-skip-permissions" {
 			return true
 		}
@@ -406,6 +419,9 @@ func stripYoloArgs(cmdArgs []string) []string {
 		if skipNext {
 			skipNext = false
 			continue
+		}
+		if cmdArgs[i] == "--" {
+			return append(out, cmdArgs[i:]...)
 		}
 		if cmdArgs[i] == "--dangerously-skip-permissions" ||
 			cmdArgs[i] == "--allow-dangerously-skip-permissions" {

@@ -249,6 +249,23 @@ func TestIsClaudeExecutableUsesCmdArgWhenResolvedDiffers(t *testing.T) {
 	}
 }
 
+func TestIsClaudeYoloExecutableChecksProductForVersionedName(t *testing.T) {
+	withExePatchTestHooks(t)
+	path := filepath.Join(t.TempDir(), "2.1.347")
+	runClaudeProbeFn = func(string, string) (string, error) {
+		return "2.1.347 (Claude Code)\n", nil
+	}
+	if !isClaudeYoloExecutable(path, path) {
+		t.Fatal("expected to recognize the native Claude binary")
+	}
+	runClaudeProbeFn = func(string, string) (string, error) {
+		return "2.1.347\n", nil
+	}
+	if isClaudeYoloExecutable(path, path) {
+		t.Fatal("version alone should not identify a binary as Claude")
+	}
+}
+
 func TestIsYoloFailure(t *testing.T) {
 	cases := []struct {
 		output string

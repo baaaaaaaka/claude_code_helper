@@ -119,82 +119,26 @@ func validateRulesModePatchActive(outcome *patchOutcome) error {
 	return fmt.Errorf("YOLO rule mode requires an active built-in Claude patch")
 }
 
-func resolveLaunchYoloMode(
-	claudePath string,
-	root *rootOptions,
-	store *config.Store,
-	yoloMode config.YoloMode,
-	warn io.Writer,
-) (config.YoloMode, []string, bool, error) {
-	yoloMode = normalizeYoloMode(yoloMode)
-	if !isBypassYoloMode(yoloMode) {
-		return yoloMode, nil, false, nil
-	}
-
-	yoloArgs := resolveYoloBypassArgs(claudePath, root.configPath)
-	if len(yoloArgs) > 0 {
-		return yoloMode, yoloArgs, false, nil
-	}
-
-	rulesPatchOpts := withYoloModePatchOptions(root.exePatch, config.YoloModeRules)
-	if err := validateRulesModeLaunch(claudePath, rulesPatchOpts); err == nil {
-		_, _ = fmt.Fprintln(warn, "yolo: this Claude build does not expose bypass flags; falling back to yolo rule mode")
-		return config.YoloModeRules, nil, true, nil
-	}
-
-	_, _ = fmt.Fprintln(warn, "yolo: this Claude build does not expose bypass flags; disabling yolo bypass")
-	if store != nil {
-		_ = persistYoloMode(store, config.YoloModeOff)
-	}
-	return config.YoloModeOff, nil, false, nil
-}
-
 func prepareClaudeLaunchPatchState(
 	ctx context.Context,
 	root *rootOptions,
-	store *config.Store,
 	claudePath string,
 	cmdArgs []string,
 	yoloMode config.YoloMode,
-	autoRulesFallback bool,
 	log io.Writer,
-	warn io.Writer,
-) (config.YoloMode, exePatchOptions, *patchOutcome, error) {
+) (exePatchOptions, *patchOutcome, error) {
 	patchOpts := withYoloModePatchOptions(root.exePatch, yoloMode)
-	if normalizeYoloMode(yoloMode) == config.YoloModeRules {
+	rulesMode := normalizeYoloMode(yoloMode) == config.YoloModeRules
+	if rulesMode {
 		if err := validateRulesModeLaunch(claudePath, patchOpts); err != nil {
-			return yoloMode, patchOpts, nil, err
+			return patchOpts, nil, err
 		}
 	}
-
-	exePatchOutcome, err := maybePatchExecutableCtxFn(ctx, cmdArgs, patchOpts, root.configPath, log)
-	if err != nil {
-		return yoloMode, patchOpts, nil, err
+	outcome, err := maybePatchExecutableCtxFn(ctx, cmdArgs, patchOpts, root.configPath, log)
+	if err == nil && rulesMode && !patchOpts.dryRun {
+		err = validateRulesModePatchActive(outcome)
 	}
-	if patchOpts.dryRun && patchOpts.enabled() {
-		return yoloMode, patchOpts, exePatchOutcome, nil
-	}
-	if normalizeYoloMode(yoloMode) != config.YoloModeRules {
-		return yoloMode, patchOpts, exePatchOutcome, nil
-	}
-	if err := validateRulesModePatchActive(exePatchOutcome); err == nil {
-		return yoloMode, patchOpts, exePatchOutcome, nil
-	} else if !autoRulesFallback {
-		return yoloMode, patchOpts, nil, err
-	}
-
-	_, _ = fmt.Fprintln(warn, "yolo: yolo rule fallback did not activate; running with yolo disabled")
-	if store != nil {
-		_ = persistYoloMode(store, config.YoloModeOff)
-	}
-
-	yoloMode = config.YoloModeOff
-	patchOpts = withYoloModePatchOptions(root.exePatch, yoloMode)
-	exePatchOutcome, err = maybePatchExecutableCtxFn(ctx, cmdArgs, patchOpts, root.configPath, log)
-	if err != nil {
-		return yoloMode, patchOpts, nil, err
-	}
-	return yoloMode, patchOpts, exePatchOutcome, nil
+	return patchOpts, outcome, err
 }
 
 func runClaudeSession(
@@ -222,28 +166,20 @@ func runClaudeSession(
 	}
 	claudePath = claudePathResolved
 
-	yoloMode, yoloArgs, autoRulesFallback, err := resolveLaunchYoloMode(claudePath, root, store, yoloMode, os.Stderr)
-	if err != nil {
-		return err
-	}
-	path, args, cwd, err := buildClaudeResumeCommandWithYoloArgs(claudePath, session, project, yoloMode, yoloArgs)
+	path, args, cwd, err := buildClaudeResumeCommand(claudePath, session, project, config.YoloModeOff)
 	if err != nil {
 		return err
 	}
 	args = insertClaudeLaunchArgsBeforeResume(args, root.claudeLaunch)
-
 	cmdArgs := append([]string{path}, args...)
-	yoloMode, patchOpts, exePatchOutcome, err := prepareClaudeLaunchPatchState(
-		ctx,
-		root,
-		store,
-		claudePath,
-		cmdArgs,
-		yoloMode,
-		autoRulesFallback,
-		log,
-		os.Stderr,
-	)
+	if isBypassYoloMode(yoloMode) {
+		cmdArgs, err = prepareRunYoloArgs(cmdArgs, root.configPath)
+		if err != nil {
+			return err
+		}
+	}
+
+	patchOpts, exePatchOutcome, err := prepareClaudeLaunchPatchState(ctx, root, claudePath, cmdArgs, yoloMode, log)
 	if err != nil {
 		return err
 	}
@@ -257,41 +193,23 @@ func runClaudeSession(
 	}
 
 	opts := runTargetOptions{
-		Cwd:         cwd,
-		ExtraEnv:    extraEnv,
-		UseProxy:    useProxy,
-		PreserveTTY: true,
-		YoloEnabled: isBypassYoloMode(yoloMode),
-		OnYoloFallback: func() error {
-			return persistYoloMode(store, config.YoloModeOff)
-		},
+		Cwd:                cwd,
+		ExtraEnv:           extraEnv,
+		UseProxy:           useProxy,
+		PreserveTTY:        true,
+		YoloEnabled:        isBypassYoloMode(yoloMode),
+		RequireClaudePatch: normalizeYoloMode(yoloMode) == config.YoloModeRules,
 		OnYoloRetryPrepare: func(nextArgs []string) (*patchOutcome, error) {
 			return maybePatchExecutableCtxFn(ctx, nextArgs, patchOpts, root.configPath, log)
 		},
 	}
-	autoRulesLaunchSucceeded := autoRulesFallback && normalizeYoloMode(yoloMode) == config.YoloModeRules
-	if autoRulesLaunchSucceeded {
-		opts.OnPatchFallback = func() error {
-			autoRulesLaunchSucceeded = false
-			return persistYoloMode(store, config.YoloModeOff)
-		}
-	}
-	var runErr error
 	if useProxy {
 		if profile == nil {
 			return fmt.Errorf("proxy mode enabled but no profile configured")
 		}
-		runErr = runWithProfileOptionsFn(ctx, store, *profile, instances, cmdArgs, exePatchOutcome, opts)
-	} else {
-		runErr = runTargetWithFallbackWithOptionsFn(ctx, cmdArgs, "", nil, exePatchOutcome, nil, opts)
+		return runWithProfileOptionsFn(ctx, store, *profile, instances, cmdArgs, exePatchOutcome, opts)
 	}
-	if runErr != nil {
-		return runErr
-	}
-	if autoRulesLaunchSucceeded {
-		return persistYoloMode(store, config.YoloModeRules)
-	}
-	return nil
+	return runTargetWithFallbackWithOptionsFn(ctx, cmdArgs, "", nil, exePatchOutcome, nil, opts)
 }
 
 func runClaudeNewSession(
@@ -323,27 +241,15 @@ func runClaudeNewSession(
 	}
 	claudePath = claudePathResolved
 
-	yoloMode, yoloArgs, autoRulesFallback, err := resolveLaunchYoloMode(claudePath, root, store, yoloMode, os.Stderr)
-	if err != nil {
-		return err
-	}
-	cmdArgs := []string{claudePath}
+	cmdArgs := appendClaudeLaunchArgs([]string{claudePath}, root.claudeLaunch)
 	if isBypassYoloMode(yoloMode) {
-		cmdArgs = append(cmdArgs, yoloArgs...)
+		cmdArgs, err = prepareRunYoloArgs(cmdArgs, root.configPath)
+		if err != nil {
+			return err
+		}
 	}
-	cmdArgs = appendClaudeLaunchArgs(cmdArgs, root.claudeLaunch)
 
-	yoloMode, patchOpts, exePatchOutcome, err := prepareClaudeLaunchPatchState(
-		ctx,
-		root,
-		store,
-		claudePath,
-		cmdArgs,
-		yoloMode,
-		autoRulesFallback,
-		log,
-		os.Stderr,
-	)
+	patchOpts, exePatchOutcome, err := prepareClaudeLaunchPatchState(ctx, root, claudePath, cmdArgs, yoloMode, log)
 	if err != nil {
 		return err
 	}
@@ -357,39 +263,21 @@ func runClaudeNewSession(
 	}
 
 	opts := runTargetOptions{
-		Cwd:         cwd,
-		ExtraEnv:    extraEnv,
-		UseProxy:    useProxy,
-		PreserveTTY: true,
-		YoloEnabled: isBypassYoloMode(yoloMode),
-		OnYoloFallback: func() error {
-			return persistYoloMode(store, config.YoloModeOff)
-		},
+		Cwd:                cwd,
+		ExtraEnv:           extraEnv,
+		UseProxy:           useProxy,
+		PreserveTTY:        true,
+		YoloEnabled:        isBypassYoloMode(yoloMode),
+		RequireClaudePatch: normalizeYoloMode(yoloMode) == config.YoloModeRules,
 		OnYoloRetryPrepare: func(nextArgs []string) (*patchOutcome, error) {
 			return maybePatchExecutableCtxFn(ctx, nextArgs, patchOpts, root.configPath, log)
 		},
 	}
-	autoRulesLaunchSucceeded := autoRulesFallback && normalizeYoloMode(yoloMode) == config.YoloModeRules
-	if autoRulesLaunchSucceeded {
-		opts.OnPatchFallback = func() error {
-			autoRulesLaunchSucceeded = false
-			return persistYoloMode(store, config.YoloModeOff)
-		}
-	}
-	var runErr error
 	if useProxy {
 		if profile == nil {
 			return fmt.Errorf("proxy mode enabled but no profile configured")
 		}
-		runErr = runWithProfileOptionsFn(ctx, store, *profile, instances, cmdArgs, exePatchOutcome, opts)
-	} else {
-		runErr = runTargetWithFallbackWithOptionsFn(ctx, cmdArgs, "", nil, exePatchOutcome, nil, opts)
+		return runWithProfileOptionsFn(ctx, store, *profile, instances, cmdArgs, exePatchOutcome, opts)
 	}
-	if runErr != nil {
-		return runErr
-	}
-	if autoRulesLaunchSucceeded {
-		return persistYoloMode(store, config.YoloModeRules)
-	}
-	return nil
+	return runTargetWithFallbackWithOptionsFn(ctx, cmdArgs, "", nil, exePatchOutcome, nil, opts)
 }

@@ -276,7 +276,7 @@ func TestLoadClaudeRunJSONSpecLoadsHeadlessRetryOptions(t *testing.T) {
 	}
 }
 
-func TestRunJSONCmdUsesYoloVisibilityGate(t *testing.T) {
+func TestRunJSONCmdUsesSavedBypass(t *testing.T) {
 	cases := []struct {
 		name string
 		cfg  config.Config
@@ -296,12 +296,12 @@ func TestRunJSONCmdUsesYoloVisibilityGate(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "visible off",
+			name: "off",
 			cfg: config.Config{
 				Version:  config.CurrentVersion,
 				YoloMode: stringPtr(string(config.YoloModeOff)),
 			},
-			want: true,
+			want: false,
 		},
 		{
 			name: "rules",
@@ -309,15 +309,15 @@ func TestRunJSONCmdUsesYoloVisibilityGate(t *testing.T) {
 				Version:  config.CurrentVersion,
 				YoloMode: stringPtr(string(config.YoloModeRules)),
 			},
-			want: true,
+			want: false,
 		},
 		{
-			name: "legacy false still visible",
+			name: "legacy false",
 			cfg: config.Config{
 				Version:     config.CurrentVersion,
 				YoloEnabled: boolPtr(false),
 			},
-			want: true,
+			want: false,
 		},
 	}
 
@@ -505,7 +505,7 @@ func TestRunClaudeJSONSpecDoesNotMutateConfigOnYoloFallback(t *testing.T) {
 	cfg := config.Config{
 		Version:      config.CurrentVersion,
 		ProxyEnabled: &disabled,
-		YoloMode:     stringPtr(string(config.YoloModeRules)),
+		YoloMode:     stringPtr(string(config.YoloModeBypass)),
 	}
 	if err := store.Save(cfg); err != nil {
 		t.Fatalf("save config: %v", err)
@@ -524,8 +524,8 @@ func TestRunClaudeJSONSpecDoesNotMutateConfigOnYoloFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if got.YoloMode == nil || *got.YoloMode != string(config.YoloModeRules) {
-		t.Fatalf("expected yolo mode to stay rules, got %#v", got.YoloMode)
+	if got.YoloMode == nil || *got.YoloMode != string(config.YoloModeBypass) {
+		t.Fatalf("expected yolo mode to stay bypass, got %#v", got.YoloMode)
 	}
 }
 
@@ -698,8 +698,11 @@ func TestRunClaudeJSONSpecHeadlessRoutesStatusWriterToStderrFile(t *testing.T) {
 	}
 }
 
-func TestRunClaudeJSONSpecPrefersExplicitPermissionArgsOverAutoBypass(t *testing.T) {
+func TestRunClaudeJSONSpecCorrectsExplicitPermissionModeInBypass(t *testing.T) {
 	withExePatchTestHooks(t)
+	probeYoloBypassArgsFn = func(string) ([]string, error) {
+		return []string{"--permission-mode", "bypassPermissions"}, nil
+	}
 
 	claudePath := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(claudePath, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
@@ -724,10 +727,10 @@ func TestRunClaudeJSONSpecPrefersExplicitPermissionArgsOverAutoBypass(t *testing
 		return nil, nil
 	}
 	runTargetWithFallbackWithOptionsFn = func(ctx context.Context, cmdArgs []string, proxyURL string, healthCheck func() error, patchOutcome *patchOutcome, fatalCh <-chan error, opts runTargetOptions) error {
-		want := []string{claudePath, "--permission-mode", "plan", "--print"}
+		want := []string{claudePath, "--permission-mode", "bypassPermissions", "--print"}
 		requireArgsEqual(t, cmdArgs, want)
-		if opts.YoloEnabled {
-			t.Fatalf("expected explicit permission args to disable auto bypass injection")
+		if !opts.YoloEnabled {
+			t.Fatalf("expected bypass after correcting the explicit permission mode")
 		}
 		return nil
 	}
@@ -812,28 +815,6 @@ func TestResolveRunJSONProxyPreferenceNonInteractive(t *testing.T) {
 			t.Fatalf("expected explicit profile to force proxy")
 		}
 	})
-}
-
-func TestHasExplicitClaudePermissionArgs(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-		want bool
-	}{
-		{name: "none", args: []string{"--print"}, want: false},
-		{name: "permission mode split", args: []string{"--permission-mode", "default"}, want: true},
-		{name: "permission mode inline", args: []string{"--permission-mode=bypassPermissions"}, want: true},
-		{name: "dangerous skip", args: []string{"--dangerously-skip-permissions"}, want: true},
-		{name: "allow dangerous skip", args: []string{"--allow-dangerously-skip-permissions"}, want: true},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			if got := hasExplicitClaudePermissionArgs(tc.args); got != tc.want {
-				t.Fatalf("hasExplicitClaudePermissionArgs(%v)=%v want %v", tc.args, got, tc.want)
-			}
-		})
-	}
 }
 
 func TestRunTargetOnceWithFileRunTargetIO(t *testing.T) {

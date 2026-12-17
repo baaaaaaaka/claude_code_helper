@@ -164,12 +164,12 @@ jobs:
           set -euo pipefail
           go test ./internal/cli -run '^(TestHistory(List|Show|Open)CmdCancellationIsFatal)$' -count=1
 
-      - name: YOLO fallback regression suite
+      - name: YOLO launch regression suite
         shell: bash
         run: |
           set -euo pipefail
           go test ./internal/cli \
-            -run '^(TestRunTargetWithFallbackCallsPatchFallbackOnStartupRollback|TestRunClaude(Session|NewSession)(FallsBackTo(RulesWhenNoFlagsExposed|OffWhenAutoRulesPatchDoesNotActivate)|KeepsYoloOffAfterAutoRulesStartupRollback))$' \
+            -run '^(TestClaudeLaunchKeepsBypassWhenUnsupported|TestPrepareRunYoloArgsCorrectsConflictingModes|TestRunTargetWithFallback(SwitchesToBypassAlias|CallsPatchFallbackOnStartupRollback))$' \
             -count=1
 
       - name: YOLO patch mirror simulation (Linux only)

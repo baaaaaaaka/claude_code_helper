@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -69,11 +70,29 @@ func runLike(cmd *cobra.Command, root *rootOptions, autoInit bool) error {
 	if err != nil {
 		return err
 	}
+	store, err := config.NewStore(root.configPath)
+	if err != nil {
+		return err
+	}
+	possibleClaude := isClaudeBinaryArg(after[0]) || versionedClaudeName.MatchString(strings.ToLower(filepath.Base(after[0])))
+	if !cmd.Flags().Changed("yolo") && possibleClaude && !isClaudeBackgroundControl(after[1:]) {
+		cfg, err := store.Load()
+		if err != nil {
+			return err
+		}
+		yoloEnabled = resolveYoloEnabled(cfg)
+	}
 	if yoloEnabled {
-		var yoloErr error
-		after, yoloErr = prepareRunYoloArgs(after, root.configPath)
-		if yoloErr != nil {
-			return yoloErr
+		verifiedClaude := isClaudeYoloExecutable(after[0], after[0])
+		if !verifiedClaude && cmd.Flags().Changed("yolo") {
+			return fmt.Errorf("--yolo can only be used when running Claude")
+		}
+		yoloEnabled = verifiedClaude
+	}
+	if yoloEnabled {
+		after, err = prepareRunYoloArgs(after, root.configPath)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -89,16 +108,11 @@ func runLike(cmd *cobra.Command, root *rootOptions, autoInit bool) error {
 		return nil
 	}
 
-	store, err := config.NewStore(root.configPath)
-	if err != nil {
-		return err
-	}
-
 	// An explicit positional profile keeps the historical "force proxy" behavior.
 	// Without a profile, `run` follows the saved direct/proxy preference just
 	// like the TUI and history commands.
 	runOpts := defaultRunTargetOptions()
-	if yoloEnabled {
+	if yoloEnabled && hasYoloBypassPermissionsArg(after) {
 		runOpts.YoloEnabled = true
 		runOpts.OnYoloRetryPrepare = func(nextArgs []string) (*patchOutcome, error) {
 			return maybePatchExecutableCtxFn(ctx, nextArgs, root.exePatch, root.configPath, cmd.ErrOrStderr())
@@ -150,27 +164,60 @@ func runYoloFlag(cmd *cobra.Command) (bool, error) {
 }
 
 func prepareRunYoloArgs(cmdArgs []string, configPath string) ([]string, error) {
-	if len(cmdArgs) == 0 {
-		cmdArgs = []string{"claude"}
+	// A background management command uses the existing worker's settings.
+	if isClaudeBackgroundControl(cmdArgs[1:]) {
+		return cmdArgs, nil
 	}
-	if !isClaudeBinaryArg(cmdArgs[0]) {
-		return nil, fmt.Errorf("--yolo can only be used when running Claude")
+	args := make([]string, 0, len(cmdArgs))
+	args = append(args, cmdArgs[0])
+	var yoloArgs []string
+	for i := 1; i < len(cmdArgs); i++ {
+		arg := cmdArgs[i]
+		if arg == "--" {
+			args = append(args, cmdArgs[i:]...)
+			break
+		}
+		switch {
+		case arg == "--permission-mode":
+			if i+1 < len(cmdArgs) && !strings.HasPrefix(cmdArgs[i+1], "-") {
+				i++
+				if cmdArgs[i] == "bypassPermissions" {
+					yoloArgs = []string{"--permission-mode", "bypassPermissions"}
+				}
+			}
+		case strings.HasPrefix(arg, "--permission-mode="):
+			if arg == "--permission-mode=bypassPermissions" {
+				yoloArgs = []string{arg}
+			}
+		default:
+			args = append(args, arg)
+		}
 	}
-	if hasYoloBypassPermissionsArg(cmdArgs) {
-		return append([]string(nil), cmdArgs...), nil
+	if hasYoloBypassPermissionsArg(args) {
+		return args, nil
 	}
-	if hasExplicitClaudePermissionArgs(cmdArgs) {
-		return nil, fmt.Errorf("--yolo cannot be combined with explicit Claude permission arguments")
+	if len(yoloArgs) == 0 {
+		yoloArgs = resolveYoloBypassArgs(cmdArgs[0], configPath)
 	}
-	yoloArgs := resolveYoloBypassArgs(cmdArgs[0], configPath)
 	if len(yoloArgs) == 0 {
 		return nil, fmt.Errorf("yolo: this Claude build does not expose bypass flags")
 	}
-	out := make([]string, 0, len(cmdArgs)+len(yoloArgs))
-	out = append(out, cmdArgs[0])
+	out := make([]string, 0, len(args)+len(yoloArgs))
+	out = append(out, args[0])
 	out = append(out, yoloArgs...)
-	out = append(out, cmdArgs[1:]...)
+	out = append(out, args[1:]...)
 	return out, nil
+}
+
+func isClaudeBackgroundControl(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "attach", "respawn", "logs", "stop", "kill", "rm", "agents":
+		return true
+	}
+	return false
 }
 
 func releasePatchPrepMemory(cmdArgs []string, opts exePatchOptions, outcome *patchOutcome) {
@@ -317,7 +364,7 @@ type runTargetOptions struct {
 	PrepareIO          func() (*runTargetIO, error)
 	StatusWriter       io.Writer
 	YoloEnabled        bool
-	OnYoloFallback     func() error
+	RequireClaudePatch bool
 	OnYoloRetryPrepare func([]string) (*patchOutcome, error)
 	OnPatchFallback    func() error
 }
@@ -537,13 +584,7 @@ func runTargetWithFallbackWithOptions(
 		out := stdoutBuf.String() + stderrBuf.String()
 		if opts.YoloEnabled && !yoloRetried && isYoloFailure(err, out) {
 			yoloRetried = true
-			nextArgs := prepareYoloRetryArgs(cmdArgs, isYoloRuntimeFailure(err))
-			if isYoloRuntimeFailure(err) {
-				_, _ = fmt.Fprintln(statusWriter, "yolo: bypass permission mode failed at runtime; retrying without bypass")
-			}
-			if opts.OnYoloFallback != nil {
-				_ = opts.OnYoloFallback()
-			}
+			nextArgs := prepareYoloRetryArgs(cmdArgs, out, isYoloRuntimeFailure(err) || looksLikeYoloRuntimeFailure(out))
 			if opts.OnYoloRetryPrepare != nil {
 				patchState, err = opts.OnYoloRetryPrepare(nextArgs)
 				if err != nil {
@@ -556,7 +597,6 @@ func runTargetWithFallbackWithOptions(
 				patchChecked = false
 			}
 			cmdArgs = nextArgs
-			opts.YoloEnabled = false
 			continue
 		}
 		if patchState != nil && patchState.RollbackOnStartupFailure && !patchChecked {
@@ -572,6 +612,9 @@ func runTargetWithFallbackWithOptions(
 				}
 				if recordErr := recordPatchFailure(patchState.ConfigPath, patchState, formatFailureReason(err, out)); recordErr != nil {
 					_, _ = fmt.Fprintf(statusWriter, "exe-patch: failed to record patch failure: %v\n", recordErr)
+				}
+				if opts.YoloEnabled || opts.RequireClaudePatch {
+					return err
 				}
 				if opts.OnPatchFallback != nil {
 					_ = opts.OnPatchFallback()
@@ -744,18 +787,20 @@ func tickerChan(t *time.Ticker) <-chan time.Time {
 	return t.C
 }
 
-func prepareYoloRetryArgs(cmdArgs []string, runtimeFailure bool) []string {
+func prepareYoloRetryArgs(cmdArgs []string, output string, runtimeFailure bool) []string {
 	nextArgs := stripYoloArgs(cmdArgs)
-	if !runtimeFailure {
-		return nextArgs
+	if runtimeFailure {
+		if len(nextArgs) == 1 && isClaudeYoloExecutable(nextArgs[0], nextArgs[0]) {
+			return append(append([]string(nil), cmdArgs...), "--continue")
+		}
+		return cmdArgs
 	}
-	if len(nextArgs) != 1 {
-		return nextArgs
+	modeArgs := []string{"--permission-mode", "bypassPermissions"}
+	if strings.Contains(strings.ToLower(output), "permission-mode") {
+		modeArgs = []string{"--dangerously-skip-permissions"}
 	}
-	if !isClaudeExecutable(nextArgs[0], nextArgs[0]) {
-		return nextArgs
-	}
-	return append(nextArgs, "--continue")
+	args := append([]string{nextArgs[0]}, modeArgs...)
+	return append(args, nextArgs[1:]...)
 }
 
 func isPatchedBinaryFailure(err error, output string) bool {
