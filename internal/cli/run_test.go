@@ -205,33 +205,21 @@ func TestTerminateProcess(t *testing.T) {
 	}
 }
 
-func TestRunTargetWithFallbackDisablesYolo(t *testing.T) {
+func TestRunTargetWithFallbackSwitchesToBypassAlias(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("skip shell script test on windows")
 	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "yolo.sh")
-	content := "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--permission-mode\" ]; then\n    echo \"unknown flag: --permission-mode\" >&2\n    exit 2\n  fi\n done\nexit 0\n"
+	content := "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--permission-mode\" ]; then\n    echo \"unknown flag: --permission-mode\" >&2\n    exit 2\n  fi\n done\n[ \"$1\" = \"--dangerously-skip-permissions\" ]\n"
 	if err := os.WriteFile(script, []byte(content), 0o700); err != nil {
 		t.Fatalf("write script: %v", err)
 	}
 
-	disabled := false
-	opts := runTargetOptions{
-		UseProxy:    false,
-		PreserveTTY: false,
-		YoloEnabled: true,
-		OnYoloFallback: func() error {
-			disabled = true
-			return nil
-		},
-	}
+	opts := runTargetOptions{YoloEnabled: true}
 	cmdArgs := []string{script, "--permission-mode", "bypassPermissions"}
 	if err := runTargetWithFallbackWithOptions(context.Background(), cmdArgs, "", nil, nil, nil, opts); err != nil {
 		t.Fatalf("runTargetWithFallbackWithOptions error: %v", err)
-	}
-	if !disabled {
-		t.Fatalf("expected yolo to be disabled on failure")
 	}
 }
 
@@ -461,17 +449,56 @@ func TestRunLikeYoloFlagInjectsBypassArgsAndEnablesRetry(t *testing.T) {
 	if strings.Join(runArgs, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("expected run args %#v, got %#v", want, runArgs)
 	}
+
+	if err := persistYoloMode(store, config.YoloModeBypass); err != nil {
+		t.Fatal(err)
+	}
+	cmd = newRunCmd(root)
+	cmd.SetContext(context.Background())
+	cmd.SetArgs([]string{"--", "claude", "--bg", "--resume", "sess-1", "--permission-mode=auto"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("run with saved bypass: %v", err)
+	}
+	want = append(want, "--bg", "--resume", "sess-1")
+	requireArgsEqual(t, patchArgs, want)
+	requireArgsEqual(t, runArgs, want)
 }
 
-func TestPrepareRunYoloArgsRejectsNonClaudeCommand(t *testing.T) {
-	if _, err := prepareRunYoloArgs([]string{"echo"}, ""); err == nil {
+func TestRunYoloFlagRejectsNonClaudeCommand(t *testing.T) {
+	cmd := newRunCmd(&rootOptions{configPath: newTempStore(t).Path()})
+	cmd.SetArgs([]string{"--yolo", "--", "echo"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--yolo can only be used when running Claude") {
 		t.Fatalf("expected non-Claude command to be rejected")
 	}
 }
 
-func TestPrepareRunYoloArgsRejectsExplicitNonBypassPermissionArgs(t *testing.T) {
-	if _, err := prepareRunYoloArgs([]string{"claude", "--permission-mode", "plan"}, ""); err == nil {
-		t.Fatalf("expected explicit non-bypass permission args to be rejected")
+func TestPrepareRunYoloArgsCorrectsConflictingModes(t *testing.T) {
+	withExePatchTestHooks(t)
+	probeYoloBypassArgsFn = func(string) ([]string, error) {
+		return []string{"--permission-mode", "bypassPermissions"}, nil
+	}
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{
+			[]string{"claude", "--bg", "--resume", "sess-1", "--permission-mode", "auto"},
+			[]string{"claude", "--permission-mode", "bypassPermissions", "--bg", "--resume", "sess-1"},
+		},
+		{
+			[]string{"claude", "--permission-mode=bypassPermissions", "--permission-mode=auto", "--", "--permission-mode=plan"},
+			[]string{"claude", "--permission-mode=bypassPermissions", "--", "--permission-mode=plan"},
+		},
+		{
+			[]string{"claude", "--dangerously-skip-permissions", "--permission-mode", "auto"},
+			[]string{"claude", "--dangerously-skip-permissions"},
+		},
+	} {
+		got, err := prepareRunYoloArgs(tc.args, newTempStore(t).Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireArgsEqual(t, got, tc.want)
 	}
 }
 

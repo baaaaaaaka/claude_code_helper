@@ -348,7 +348,11 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 		return nil, err
 	}
 
+	yoloRequested := hasYoloBypassPermissionsArg(cmdArgs)
 	isClaude := isClaudeExecutable(cmdArgs[0], resolvedPath)
+	if yoloRequested && !isClaude {
+		isClaude = isClaudeYoloExecutable(cmdArgs[0], resolvedPath)
+	}
 	glibcCompat := opts.glibcCompatConfigured()
 	cachedBunLaunchEnv := []string(nil)
 	if isClaude {
@@ -359,7 +363,6 @@ func maybePatchExecutableWithContext(ctx context.Context, cmdArgs []string, opts
 	if !isClaude {
 		builtinSpecs = nil
 	}
-	yoloRequested := hasYoloBypassPermissionsArg(cmdArgs)
 	if !yoloRequested {
 		builtinSpecs = slices.DeleteFunc(builtinSpecs, func(spec exePatchSpec) bool {
 			return spec.label == localAskPatchLabel || spec.label == removalPromptPatchLabel

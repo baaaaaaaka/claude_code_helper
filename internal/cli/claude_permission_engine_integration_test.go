@@ -208,7 +208,7 @@ func TestClaudePermissionEngineRunJSON(t *testing.T) {
 	}
 	stdoutPath, stderrPath := filepath.Join(tmp, "stdout.jsonl"), filepath.Join(tmp, "stderr.log")
 	prompt := "Run the tool exactly once."
-	spec := claudeRunJSONSpec{Cwd: project, Headless: true, Prompt: &prompt, StdoutPath: stdoutPath, StderrPath: stderrPath, Args: []string{"--print", "--output-format", "stream-json", "--verbose", "--tools", "Bash", "--max-budget-usd", "0.15"}}
+	spec := claudeRunJSONSpec{Cwd: project, Headless: true, Prompt: &prompt, StdoutPath: stdoutPath, StderrPath: stderrPath, Args: []string{"--permission-mode", "auto", "--print", "--output-format", "stream-json", "--verbose", "--tools", "Bash", "--max-budget-usd", "0.15"}}
 	data, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)

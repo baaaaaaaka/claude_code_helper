@@ -132,7 +132,7 @@ func resolveRunJSONProxyPreference(store *config.Store, profileRef string) (prox
 }
 
 func shouldUseRunJSONYoloBypass(cfg config.Config) bool {
-	return resolveYoloVisible(cfg)
+	return resolveYoloEnabled(cfg)
 }
 
 func loadClaudeRunJSONSpec(specPath string) (preparedClaudeRunJSONSpec, error) {
@@ -229,23 +229,6 @@ func normalizeClaudeRunJSONArgs(args []string) []string {
 	return normalized
 }
 
-func hasExplicitClaudePermissionArgs(args []string) bool {
-	for _, arg := range args {
-		arg = strings.TrimSpace(arg)
-		switch {
-		case arg == "--dangerously-skip-permissions":
-			return true
-		case arg == "--allow-dangerously-skip-permissions":
-			return true
-		case arg == "--permission-mode":
-			return true
-		case strings.HasPrefix(arg, "--permission-mode="):
-			return true
-		}
-	}
-	return false
-}
-
 func validateClaudeRunJSONPaths(specPath string, stdinPath string, stdoutPath string, stderrPath string) error {
 	if err := validateRunTargetIOPaths(stdinPath, stdoutPath, stderrPath); err != nil {
 		return fmt.Errorf("run-json spec %w", err)
@@ -339,20 +322,14 @@ func runClaudeJSONSpec(
 	}
 	claudePath = claudePathResolved
 
-	yoloArgs := []string(nil)
-	if yoloBypassUnlocked && !hasExplicitClaudePermissionArgs(spec.Args) {
-		yoloArgs = resolveYoloBypassArgs(claudePath, root.configPath)
-		if len(yoloArgs) == 0 {
-			_, _ = fmt.Fprintln(statusWriter, "yolo: this Claude build does not expose bypass flags; running without bypass")
+	cmdArgs := appendClaudeLaunchArgs([]string{claudePath}, launch)
+	cmdArgs = append(cmdArgs, spec.Args...)
+	if yoloBypassUnlocked {
+		cmdArgs, err = prepareRunYoloArgs(cmdArgs, root.configPath)
+		if err != nil {
+			return err
 		}
 	}
-
-	cmdArgs := []string{claudePath}
-	if len(yoloArgs) > 0 {
-		cmdArgs = append(cmdArgs, yoloArgs...)
-	}
-	cmdArgs = appendClaudeLaunchArgs(cmdArgs, launch)
-	cmdArgs = append(cmdArgs, spec.Args...)
 	if spec.Prompt != nil {
 		cmdArgs = append(cmdArgs, *spec.Prompt)
 	}
@@ -386,7 +363,7 @@ func runClaudeJSONSpec(
 			},
 		),
 		StatusWriter: statusWriter,
-		YoloEnabled:  len(yoloArgs) > 0,
+		YoloEnabled:  yoloBypassUnlocked && hasYoloBypassPermissionsArg(cmdArgs),
 		OnYoloRetryPrepare: func(nextArgs []string) (*patchOutcome, error) {
 			return maybePatchExecutableCtxFn(ctx, nextArgs, patchOpts, root.configPath, launcherLog)
 		},

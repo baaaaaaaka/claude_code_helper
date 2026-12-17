@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,7 @@ func TestTTYRelayIntegrationChild(t *testing.T) {
 			err = runTargetOnceWithCapturedTTYOutput(ctx, args, env, nil, nil, stdout, io.Discard, runTargetOptions{})
 		} else if os.Getenv("CLP_TEST_TTY_RELAY") == "fallback" {
 			t.Setenv("CLP_TEST_TTY_RELAY", "inner")
+			t.Setenv("CLP_TEST_TTY_RETRY_MARKER", filepath.Join(t.TempDir(), "first-attempt"))
 			args = append(args, "--dangerously-skip-permissions")
 			err = runTargetWithFallbackWithOptions(ctx, args, "", nil, nil, nil, runTargetOptions{PreserveTTY: true, YoloEnabled: true})
 		} else {
@@ -42,10 +44,18 @@ func TestTTYRelayIntegrationChild(t *testing.T) {
 			t.Fatal(err)
 		}
 	case "inner":
-		if slices.Contains(os.Args, "--dangerously-skip-permissions") {
-			fmt.Println("Tool permission request failed: Error: Stream closed")
-			time.Sleep(5 * time.Second)
-			t.Fatal("the relay did not terminate the failed attempt")
+		if marker := os.Getenv("CLP_TEST_TTY_RETRY_MARKER"); marker != "" {
+			if !slices.Contains(os.Args, "--dangerously-skip-permissions") {
+				t.Fatal("bypass flag missing")
+			}
+			if _, err := os.Stat(marker); os.IsNotExist(err) {
+				if err := os.WriteFile(marker, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				fmt.Println("Tool permission request failed: Error: Stream closed")
+				time.Sleep(5 * time.Second)
+				t.Fatal("the relay did not terminate the failed attempt")
+			}
 		}
 		done := make(chan struct{})
 		go func() {

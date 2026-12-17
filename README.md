@@ -88,11 +88,9 @@ required; use `"."` to run in the spec file directory. `stdinPath`,
 directory. Relative paths inside raw Claude `args` are still resolved by
 Claude from the launched working directory (`cwd`). Do not set model or effort
 in both top-level fields/flags and raw `args`; `run-json` rejects that
-ambiguous combination. If the user has
-previously unlocked YOLO mode in the TUI, `run-json` will try Claude's
-bypass-permissions launch mode automatically when the spec does not already
-provide explicit Claude permission flags, and will fall back to normal mode
-without changing the saved YOLO setting. By default, only the stdio paths
+ambiguous combination. When the saved mode is YOLO bypass, `run-json` uses
+Claude's bypass-permissions mode, including when the spec specifies a different
+permission mode. By default, only the stdio paths
 declared in the spec are redirected; omitted streams keep their normal stdio
 behavior. Set `"headless": true` to make omitted stdio streams use the OS null
 device instead and suppress helper status output from the terminal. Set
@@ -275,7 +273,11 @@ Controls:
 - New session: `(New Agent)` entry or `Ctrl+N` (in selected project or current dir)
 - Subagents: `Ctrl+O` expand/collapse selected session
 - Proxy mode: `Ctrl+P` toggle (status shows `Proxy mode (Ctrl+P): on/off`)
-- YOLO mode: `Ctrl+Y` cycles `off -> bypass -> rules`; if the current Claude build does not expose bypass flags, `claude-proxy` falls back to `rules` automatically when built-in patching is available
+- `Ctrl+Y` cycles the YOLO modes `off`, `bypass`, and `rules`. In bypass mode,
+  CLP starts Claude with bypass permissions and keeps that mode on retry.
+  `run` uses the saved bypass mode for Claude launches, including `--bg`
+  and `--bg --resume`. Use `run --yolo=false` to override the saved setting
+  for one launch. `claude attach` opens an existing worker in its current mode.
 - Refresh: `r` (or `Ctrl+R`)
 - Quit: `q`, `Esc`, `Ctrl+C`
 - In-app update: `Ctrl+U` (when an update is available)

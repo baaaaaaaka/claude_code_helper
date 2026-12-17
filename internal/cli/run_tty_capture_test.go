@@ -64,26 +64,11 @@ func writeRuntimeYoloFailureStub(t *testing.T, logPath string) string {
 	script := "#!/bin/sh\n" +
 		"log=" + shellSingleQuote(logPath) + "\n" +
 		"printf '%s\\n' \"$*\" >> \"$log\"\n" +
-		"has_continue=0\n" +
-		"has_resume=0\n" +
-		"has_perm=0\n" +
-		"for arg in \"$@\"; do\n" +
-		"  case \"$arg\" in\n" +
-		"    --continue|-c) has_continue=1 ;;\n" +
-		"    --resume|-r) has_resume=1 ;;\n" +
-		"    --permission-mode|--dangerously-skip-permissions) has_perm=1 ;;\n" +
-		"  esac\n" +
-		"done\n" +
-		"if [ \"$has_continue\" = \"1\" ]; then\n" +
+		"if [ \"$(wc -l < \"$log\")\" -gt 1 ]; then\n" +
 		"  exit 0\n" +
 		"fi\n" +
-		"if [ \"$has_resume\" = \"1\" ] && [ \"$has_perm\" = \"0\" ]; then\n" +
-		"  exit 0\n" +
-		"fi\n" +
-		"if [ \"$has_perm\" = \"1\" ]; then\n" +
-		"  echo 'Tool permission request failed: Error: Stream closed'\n" +
-		"  while :; do sleep 1; done\n" +
-		"fi\n" +
+		"echo 'Tool permission request failed: Error: Stream closed'\n" +
+		"while :; do sleep 1; done\n" +
 		"exit 1\n"
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatalf("write runtime yolo stub: %v", err)
@@ -97,7 +82,6 @@ func TestRunTargetWithFallbackRuntimeYoloRetryAddsContinue(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	fallbackCalled := false
 	err := runTargetWithFallbackWithOptions(
 		ctx,
 		[]string{claudePath, "--permission-mode", "bypassPermissions"},
@@ -109,17 +93,10 @@ func TestRunTargetWithFallbackRuntimeYoloRetryAddsContinue(t *testing.T) {
 			UseProxy:    false,
 			PreserveTTY: true,
 			YoloEnabled: true,
-			OnYoloFallback: func() error {
-				fallbackCalled = true
-				return nil
-			},
 		},
 	)
 	if err != nil {
 		t.Fatalf("runTargetWithFallbackWithOptions error: %v", err)
-	}
-	if !fallbackCalled {
-		t.Fatalf("expected yolo fallback callback")
 	}
 	data, err := os.ReadFile(logPath)
 	if err != nil {
@@ -132,7 +109,7 @@ func TestRunTargetWithFallbackRuntimeYoloRetryAddsContinue(t *testing.T) {
 	if lines[0] != "--permission-mode bypassPermissions" {
 		t.Fatalf("unexpected first launch args: %q", lines[0])
 	}
-	if lines[1] != "--continue" {
+	if lines[1] != "--permission-mode bypassPermissions --continue" {
 		t.Fatalf("expected runtime retry to use --continue, got %q", lines[1])
 	}
 }
@@ -143,7 +120,6 @@ func TestRunTargetWithFallbackRuntimeYoloRetryKeepsResumeArgs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	fallbackCalled := false
 	err := runTargetWithFallbackWithOptions(
 		ctx,
 		[]string{claudePath, "--permission-mode", "bypassPermissions", "--resume", "sess-1"},
@@ -155,17 +131,10 @@ func TestRunTargetWithFallbackRuntimeYoloRetryKeepsResumeArgs(t *testing.T) {
 			UseProxy:    false,
 			PreserveTTY: true,
 			YoloEnabled: true,
-			OnYoloFallback: func() error {
-				fallbackCalled = true
-				return nil
-			},
 		},
 	)
 	if err != nil {
 		t.Fatalf("runTargetWithFallbackWithOptions error: %v", err)
-	}
-	if !fallbackCalled {
-		t.Fatalf("expected yolo fallback callback")
 	}
 	data, err := os.ReadFile(logPath)
 	if err != nil {
@@ -178,7 +147,7 @@ func TestRunTargetWithFallbackRuntimeYoloRetryKeepsResumeArgs(t *testing.T) {
 	if lines[0] != "--permission-mode bypassPermissions --resume sess-1" {
 		t.Fatalf("unexpected first launch args: %q", lines[0])
 	}
-	if lines[1] != "--resume sess-1" {
+	if lines[1] != "--permission-mode bypassPermissions --resume sess-1" {
 		t.Fatalf("expected runtime retry to preserve --resume, got %q", lines[1])
 	}
 }
@@ -193,7 +162,6 @@ func TestRunTargetWithFallbackRuntimeYoloRetryWithCustomIO(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	fallbackCalled := false
 	err := runTargetWithFallbackWithOptions(
 		ctx,
 		[]string{claudePath, "--permission-mode", "bypassPermissions"},
@@ -205,17 +173,10 @@ func TestRunTargetWithFallbackRuntimeYoloRetryWithCustomIO(t *testing.T) {
 			UseProxy:    false,
 			PrepareIO:   newFileRunTargetIO(stdinPath, "", ""),
 			YoloEnabled: true,
-			OnYoloFallback: func() error {
-				fallbackCalled = true
-				return nil
-			},
 		},
 	)
 	if err != nil {
 		t.Fatalf("runTargetWithFallbackWithOptions error: %v", err)
-	}
-	if !fallbackCalled {
-		t.Fatalf("expected yolo fallback callback")
 	}
 	data, err := os.ReadFile(logPath)
 	if err != nil {
@@ -228,7 +189,7 @@ func TestRunTargetWithFallbackRuntimeYoloRetryWithCustomIO(t *testing.T) {
 	if lines[0] != "--permission-mode bypassPermissions" {
 		t.Fatalf("unexpected first launch args: %q", lines[0])
 	}
-	if lines[1] != "--continue" {
+	if lines[1] != "--permission-mode bypassPermissions --continue" {
 		t.Fatalf("expected runtime retry to use --continue, got %q", lines[1])
 	}
 }
