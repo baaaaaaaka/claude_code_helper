@@ -296,3 +296,4 @@ CentOS 7 is tracked for the latest Claude Code release only; older rows are not 
 | 2.1.353 | v0.0.87 | pass | pass | pass | pass | pass | pass |
 | 2.1.354 | v0.0.87 | pass | pass | pass | pass | pass | pass |
 | 2.1.355 | v0.0.87 | pass | pass | pass | pass | pass | pass |
+| 2.1.356 | v0.0.87 | pass | pass | pass | pass | pass | pass |

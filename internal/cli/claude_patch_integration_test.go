@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const defaultClaudePatchVersion = "2.1.355"
+const defaultClaudePatchVersion = "2.1.356"
 const defaultClaudeGCSBucket = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"
 const claudePatchSkipPrecheckEnv = "CLAUDE_PATCH_SKIP_PRECHECK"
 
